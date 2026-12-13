@@ -44,7 +44,7 @@ freely (readers ignore unknown fields).
 | `step` | `frames` (±n) | an exact seek n frames from the frame on screen; waiting steps add up. Reply like `seek` |
 | `rate` | `rate` | playback speed (0.25–4) |
 | `volume` | `volume` (0–1), `mute` | preview only |
-| `stats` | | `{rendered, dropped}` frames since start (for benchmarks). FFmpeg also gives `avSync` {`samples`, `mean`, `min`, `max`, `beyondFrame`, `displayLatency`} since the last `play`: for each frame whose display time the GPU reported, the audio clock at that moment minus the frame's time (µs; positive = the picture is late; `beyondFrame` counts frames more than one frame duration off). `displayLatency` is the measured time from presenting a frame to seeing it; frames are presented that much early |
+| `stats` | | `{rendered, dropped}` frames since start (for benchmarks). FFmpeg also gives `avSync` {`samples`, `mean`, `min`, `max`, `beyondFrame`, `displayLatency`} since the last `play`: for each frame whose display time the GPU reported, the audio clock at that moment minus the frame's time (µs; positive = the picture is late; `beyondFrame` counts frames more than one frame duration off). `displayLatency` is the measured time from presenting a frame to seeing it; frames are presented that much early. FFmpeg also gives `audio` {`queued` (µs), `clock` (the time being heard now, or null when no sound is playing)} |
 | `frame` | `time`, `width` | one frame as PNG/JPEG bytes (base64) for export of stills / thumbnails |
 | `thumbnails` | `path`, `count` or `interval`, `width` | job; `thumbnail` events (time + image) |
 | `waveform` | `path`, `audioTrack`, `peaksPerSecond` | job; peaks as base64 bytes, one byte per window, -90..0 dB → 0..255 |
