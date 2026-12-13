@@ -25,7 +25,7 @@ sound and live effects in a preview window, and exports.
 ## 2. Goals and non-goals
 
 **Goals**
-- Exact frame at any time, fast enough to scrub by dragging (targets in §9), for any common format:
+- Exact frame at any time, fast enough to scrub by dragging (targets in §8), for any common format:
   MP4/MOV/MKV/WebM/TS; H.264, H.265/HEVC, AV1, VP9, ProRes, DNxHR; AAC, Opus, MP3, AC-3, FLAC, PCM.
 - Timeline playback with audio in sync: tracks, clips with in/out points, speed, volume, mute,
   transitions (cross-dissolve, dip to black), basic effects (colour/brightness/contrast/saturation,
@@ -131,7 +131,7 @@ on the same PC and reference files, and the choice made.
 
 **Phase 1: engine skeleton + single-clip player.** Protocol (handshake, requests, events), logging,
 parent-process watch, `probe`, `preview.*`, `play/pause/seek/step/rate/volume`, a one-clip project.
-`lumen-media-cli` test client (§10).
+`lumen-media-cli` test client (§9).
 *Exit:* the protocol doc matches the code; the CLI scrubs and plays every reference file.
 
 **Phase 2: timeline.** `project.set` with diffing, several tracks and clips, in/out, speed, volume,
@@ -207,7 +207,8 @@ lumen-media-gstreamer/
 ## 12. Decisions
 
 - Licence: **Apache-2.0** (decided).
-- Backend: GStreamer or FFmpeg, decided by `COMPARISON.md` after Phase 0.
+- Backend: **FFmpeg** (2026-12-13, after Phase 0; reasons in `COMPARISON.md`). This repository is kept
+  for comparison; Phases 1–6 are built in `lumen-media-ffmpeg`.
 - Still open: where releases are published (the engine repository's own releases are simplest),
   and the bundle size budget (GStreamer roughly 60–120 MB unpacked, FFmpeg LGPL shared ~100 MB
   before trimming).

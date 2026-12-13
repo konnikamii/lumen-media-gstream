@@ -9,29 +9,65 @@ decides which one becomes the engine. The plan is `PLAN.md`.
 
 ## Status
 
-Skeleton: the protocol (handshake, `ping`, `shutdown`; other commands answer `unsupported`) and the
-test client. No GStreamer code yet.
+Phase 0 MVP built: `probe`, `project.set` (one clip), the preview in a child window, play/pause
+with sound, exact and keyframe seeks (newest wins), frame steps, rate (with `scaletempo`), volume,
+`stats`, and the `state` / `position` / `error` events, on `playbin` + `d3d12videosink` +
+`wasapi2sink`, with `Discoverer` for `probe`.
 
 ## Build
 
+Needs the SDK below (`PKG_CONFIG_PATH` and GStreamer's `bin` on `PATH`). Then:
+
 ```powershell
-cargo build
+cargo build --release
 cargo test
-cargo run -p lumen-media-cli          # starts target/debug/lumen-media.exe; type: ping
 ```
 
-In the CLI, type a command and optional JSON arguments: `probe {"path": "D:\\Videos\\a.mp4"}`.
+## Try it
 
-## Setting up GStreamer (before the first backend code)
+`lumen-media-cli` starts the engine beside it, opens a window for the preview and sends what you type:
 
-1. Install GStreamer **1.26, MSVC x86_64**, both the *runtime* and the *development* installers
-   from <https://gstreamer.freedesktop.org/download/> ("Complete" install).
+```powershell
+./target/release/lumen-media-cli.exe
+open D:\lumen-media-test\h264-1080p30-gop2.mp4
+```
+
+Keys in the window: **Space** play/pause, **←/→** one frame, **Shift+←/→** 1 s exact,
+**J/L** 5 s keyframe (hold to scrub), **Home/End**, **↑/↓** volume, **M** mute, **1–4** rate
+0.5/1/2/4, **Esc** close. The title shows the position. In the console, any protocol command works:
+`probe {"path": "D:\\a.mp4"}`, `seek {"time": 12000000, "mode": "exact"}`, `stats`.
+
+Benchmarks (`COMPARISON.md`):
+
+```powershell
+./target/release/lumen-media-cli.exe bench seek D:\lumen-media-test\h264-1080p30-gop2.mp4 50
+./target/release/lumen-media-cli.exe bench play D:\lumen-media-test\hevc-2160p60-10bit.mp4 30
+```
+
+## Setting up GStreamer
+
+1. Install the latest GStreamer **1.28.x, MSVC x86_64** from <https://gstreamer.freedesktop.org/download/>,
+   with the development files (headers, `.lib`, `.pc`) and the "Complete" set of plugins.
 2. Put `<GStreamer>\1.0\msvc_x86_64\bin` on `PATH` and set `PKG_CONFIG_PATH` to
    `<GStreamer>\1.0\msvc_x86_64\lib\pkgconfig`. `gstreamer-rs` finds the libraries through
    `pkg-config`; if the installer has no `pkg-config.exe`, install one (`pkgconfiglite`).
-3. Add the crates to `engine/Cargo.toml` (`gstreamer`, `gstreamer-video`, `gstreamer-pbutils`,
-   later `gstreamer-editing-services`; check <https://gitlab.freedesktop.org/gstreamer/gstreamer-rs>
-   for the version that matches 1.26).
+3. `engine/Cargo.toml` uses `gstreamer`, `gstreamer-video` and `gstreamer-pbutils` 0.25 (they build
+   against 1.28.9); later `gstreamer-editing-services`.
+
+## Release bundle
+
+```powershell
+./scripts/bundle-runtime.ps1          # builds, then writes dist/
+./scripts/smoke-test.ps1 -Engine dist\lumen-media-gstreamer-0.1.0\lumen-media.exe -Media D:\lumen-media-test
+```
+
+Copies `lumen-media.exe`, an allow-list of plugins (into `lib\gstreamer-1.0`, where the engine
+loads them from) and only the DLLs they import, plus the VC++ runtime. It fails if a plugin's
+licence is not LGPL/MIT/BSD/MPL, if a GPL library (x264, x265, a52, dca, dvdread…) would ship, or
+if GStreamer's FFmpeg was configured with `--enable-gpl`. It then writes the licence texts and
+`LICENSES.md`, and zips the folder with a `.sha256` and `dist/manifest.json` (the shape `PLAN.md` gives for the app's download). The smoke test runs the
+engine with `PATH` cut down to `System32` against every reference file, which shows the folder needs
+nothing from the SDK.
 
 ## Test media
 

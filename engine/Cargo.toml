@@ -12,3 +12,7 @@ path = "src/main.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+windows.workspace = true
+gstreamer = "0.25"
+gstreamer-pbutils = "0.25"
+gstreamer-video = "0.25"

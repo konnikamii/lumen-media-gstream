@@ -23,14 +23,15 @@ freely (readers ignore unknown fields).
 ### Commands (first version)
 | Command | Args | Result / notes |
 |---|---|---|
-| `probe` | `path` | duration, container, streams (codec, size, fps, sample rate, channels, language, title), keyframe interval estimate |
-| `project.set` | project JSON | applies the diff; reply when the timeline is ready to play |
-| `preview.attach` / `preview.rect` / `preview.detach` | see §4 | |
+| `probe` | `path` | `duration`, `container` (`mp4`, `mov`, `matroska`, `webm`, …), `streams`: [{`index`, `kind` (video/audio/subtitle), `codec` (FFmpeg's short name: `h264`, `hevc`, `aac`, `pcm`, …), `language`, `title`; video: `width`, `height`, `fps` {num, den}, `rotation` (counter-clockwise degrees); audio: `sampleRate`, `channels`}]. Later: keyframe interval estimate |
+| `project.set` | project JSON | applies the diff; reply when the timeline is ready to play (its first frame is on screen) |
+| `preview.attach` / `preview.rect` / `preview.detach` | `parentHwnd`, `rect` {x, y, width, height}, `scale` (physical pixels; PLAN.md §4) | |
 | `play` / `pause` | | `state` events |
-| `seek` | `time`, `mode`: `exact` \| `keyframe` | reply after the frame is on screen; with many seeks in flight only the newest is done (§7) |
-| `step` | `frames` (±n) | exact frame stepping |
+| `seek` | `time`, `mode`: `exact` (default) \| `keyframe` | reply `{time}` (the start of the frame on screen) after it is on screen. One seek runs at a time and only the newest waiting one is kept: a replaced one is answered `{superseded: true}` (PLAN.md §6) |
+| `step` | `frames` (±n) | an exact seek n frames from the frame on screen; waiting steps add up. Reply like `seek` |
 | `rate` | `rate` | playback speed (0.25–4) |
-| `volume` | `volume`, `mute` | preview only |
+| `volume` | `volume` (0–1), `mute` | preview only |
+| `stats` | | `{rendered, dropped}` frames since start (for benchmarks) |
 | `frame` | `time`, `width` | one frame as PNG/JPEG bytes (base64) for export of stills / thumbnails |
 | `thumbnails` | `path`, `count` or `interval`, `width` | job; `thumbnail` events (time + image) |
 | `waveform` | `path`, `audioTrack`, `peaksPerSecond` | job; peaks as base64 bytes, one byte per window, -90..0 dB → 0..255 |
@@ -46,9 +47,12 @@ playing, and after each seek), `progress` (job, percent, stage, speed), `done` (
 
 ### In the MVP
 
-Implemented in the skeleton: `hello`, `ping`, `shutdown`. Every other command in the table is
-recognised and answers `unsupported` until it is built. Phase 0 builds `probe`, `preview.*`,
-`play`, `pause`, `seek`, `step`, `rate`, `volume` and the `state` / `position` events.
+Built: `hello`, `ping`, `shutdown`, `probe`, `project.set`, `preview.*`, `play`, `pause`, `seek`,
+`step`, `rate`, `volume`, `stats` and the `state` / `position` / `error` events. Every other command
+in the table is recognised and answers `unsupported`.
+
+`project.set` in the MVP plays one source: the first clip with a `source`, whole (its `in`,
+`duration`, `speed` and effects are ignored). `seek`, `step`, `play` before it answer `bad_request`.
 
 ## Project model
 
@@ -85,8 +89,8 @@ JSON, versioned (`"schema": 1`). Times are **microseconds** (integers) everywher
 }
 ```
 
-- The app always sends the **whole** project on `project.set`; the engine diffs it against the GES
+- The app always sends the **whole** project on `project.set`; the engine diffs it against its current
   timeline and applies only the changes (so dragging a clip edge doesn't rebuild everything). Keep
   ids stable; an unknown id is a new item, a missing id is removed.
-- Effects map to GES effects (`videobalance`, `videocrop`, compositor pad properties, `textoverlay`,
-  etc.). Unknown effect types → an error event for that effect, the rest still plays.
+- Each backend maps effects to its own implementation (GStreamer: GES effects; FFmpeg: our
+  shaders). Unknown effect types → an error event for that effect, the rest still plays.

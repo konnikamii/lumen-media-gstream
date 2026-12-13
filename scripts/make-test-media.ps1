@@ -50,7 +50,8 @@ if (Test-Path $source) {
     # Broken: the first 40% of a faststart file (header intact, the rest missing).
     $bytes = [System.IO.File]::ReadAllBytes($source)
     $cut = [int]($bytes.Length * 0.4)
-    [System.IO.File]::WriteAllBytes((Join-Path $Out "broken-truncated.mp4"), $bytes[0..($cut - 1)])
+    $file = [System.IO.File]::Create((Join-Path $Out "broken-truncated.mp4"))
+    try { $file.Write($bytes, 0, $cut) } finally { $file.Dispose() }
     Write-Host "== broken-truncated.mp4"
 }
 Write-Host "Done: $Out"
