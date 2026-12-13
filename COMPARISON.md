@@ -38,7 +38,7 @@ frame time each engine reports.
 | Frame step +1 / −1 (4K HEVC) | (report) | 2 / 406 ms | 2 / 375 ms (−1 needs the frame cache, both) |
 | 4K60 HEVC 10-bit playback, dropped frames per minute | 0 | 0 | 2 (1 frame in 30 s) |
 | Colours match a reference player (BT.709, untagged HD, untagged SD, 10-bit) | all | yes, after filling in unknown range/matrix ourselves (see notes) | yes |
-| A/V offset after 5 min of playback | < 1 frame | not measured yet | not measured yet |
+| A/V offset after 5 min of playback | < 1 frame | not measured (stopped after the decision) | on screen (DXGI's display time vs the audio clock): mean +1 ms, typically −7 to +15 ms on 1080p30, 4K60, VFR and ProRes; at most 4 of 1,200 frames more than a frame off in 20 s runs. 5 min of 1080p30: 0 of 9,000 frames dropped, but the on-screen offset needs the window visible and it was covered, so that run is still to repeat |
 | Every reference file opens (broken one: a readable error) | all | yes; the cut-off error is ours (qtdemux just ends) | yes |
 | Idle CPU while paused | ~0% | 0.00% | 0.00% |
 | CPU while playing (4K HEVC / 1080p H.264), of one core | (report) | 11% / 6% | 6% / 3% |

@@ -224,6 +224,25 @@ fn play(app: &Arc<App>, file: &str, seconds: u32) -> Result<(), String> {
         crate::clock(position),
         dropped as f64 / minutes
     );
+    // On-screen A/V sync, measured by the engine (FFmpeg only): audio clock minus frame time when
+    // each frame appeared, in µs; positive means the picture is late.
+    // Only frames that reached the screen are measured: keep the window visible.
+    let sync = &stats["avSync"];
+    if sync["samples"].as_u64() == Some(0) {
+        println!("A/V sync on screen: no frame measured (was the window covered or minimised?)");
+    }
+    if let (Some(samples), Some(mean)) = (sync["samples"].as_u64(), sync["mean"].as_i64()) {
+        let ms = |key: &str| sync[key].as_i64().unwrap_or(0) as f64 / 1000.0;
+        println!(
+            "A/V sync on screen: mean {:+.1} ms, min {:+.1} ms, max {:+.1} ms; {} of {samples} frames \
+             off by more than a frame (display latency {:.1} ms; + = picture late)",
+            mean as f64 / 1000.0,
+            ms("min"),
+            ms("max"),
+            sync["beyondFrame"].as_u64().unwrap_or(0),
+            ms("displayLatency")
+        );
+    }
     println!(
         "while playing: CPU {:.1}% of one core ({:.1}% of all {cores} cores), memory {} MB",
         cpu_played.as_secs_f64() / played.as_secs_f64() * 100.0,

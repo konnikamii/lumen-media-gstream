@@ -642,7 +642,7 @@ impl Engine {
                 }
             }
             M::Warning(warning) => {
-                eprintln!("gstreamer warning: {}", warning.error());
+                warn!("GStreamer: {}", warning.error());
             }
             _ => {}
         }

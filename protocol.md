@@ -4,6 +4,18 @@ Version **1**. Both MVPs (`lumen-media-gstreamer`, `lumen-media-ffmpeg`) speak e
 same client and benchmarks run against either. Keep this file in step with the code, and identical
 in both repositories.
 
+## Starting the engine
+
+`lumen-media.exe [--parent-pid <pid>] [--log-dir <folder>]`
+
+- `--parent-pid`: the app's process id. The engine exits when that process ends, even if stdin
+  stays open (it also exits when stdin closes, and on `shutdown`).
+- `--log-dir`: where `lumen-media.log` goes (default `%LOCALAPPDATA%\lumen-media\logs`). It rotates
+  at 5 MB to `lumen-media.1.log`. Failed requests, `error` events, and the backend's own warnings
+  are logged. Nothing but protocol lines ever goes to stdout.
+
+A bad argument gives one `error` event (`bad_request`) instead of `hello`, then exit code 2.
+
 ## Transport
 
 One JSON object per line, UTF-8, `\n`-terminated, both directions.
@@ -16,13 +28,14 @@ One JSON object per line, UTF-8, `\n`-terminated, both directions.
 
 ### Handshake
 First line from the engine after start:
-`{ "event": "hello", "data": { "engine": "1.2.0", "protocol": 1, "backend": "gstreamer" | "ffmpeg", "backendVersion": "…", "encoders": [...], "decoders": [...] } }`
+`{ "event": "hello", "data": { "engine": "1.2.0", "protocol": 1, "backend": "gstreamer" | "ffmpeg", "backendVersion": "…", "encoders": [...], "decoders": [...], "logFile": "C:\\…\\lumen-media.log" | null } }`
 The app refuses a `protocol` it doesn't know. Bump `protocol` only for breaking changes; add fields
 freely (readers ignore unknown fields).
 
 ### Commands (first version)
 | Command | Args | Result / notes |
 |---|---|---|
+| `ping` | | `{}`; for checking the engine still answers |
 | `probe` | `path` | `duration`, `container` (`mp4`, `mov`, `matroska`, `webm`, …), `streams`: [{`index`, `kind` (video/audio/subtitle), `codec` (FFmpeg's short name: `h264`, `hevc`, `aac`, `pcm`, …), `language`, `title`; video: `width`, `height`, `fps` {num, den}, `rotation` (counter-clockwise degrees); audio: `sampleRate`, `channels`}]. Later: keyframe interval estimate |
 | `project.set` | project JSON | applies the diff; reply when the timeline is ready to play (its first frame is on screen) |
 | `preview.attach` / `preview.rect` / `preview.detach` | `parentHwnd`, `rect` {x, y, width, height}, `scale` (physical pixels; PLAN.md §4) | |
@@ -31,7 +44,7 @@ freely (readers ignore unknown fields).
 | `step` | `frames` (±n) | an exact seek n frames from the frame on screen; waiting steps add up. Reply like `seek` |
 | `rate` | `rate` | playback speed (0.25–4) |
 | `volume` | `volume` (0–1), `mute` | preview only |
-| `stats` | | `{rendered, dropped}` frames since start (for benchmarks) |
+| `stats` | | `{rendered, dropped}` frames since start (for benchmarks). FFmpeg also gives `avSync` {`samples`, `mean`, `min`, `max`, `beyondFrame`, `displayLatency`} since the last `play`: for each frame whose display time the GPU reported, the audio clock at that moment minus the frame's time (µs; positive = the picture is late; `beyondFrame` counts frames more than one frame duration off). `displayLatency` is the measured time from presenting a frame to seeing it; frames are presented that much early |
 | `frame` | `time`, `width` | one frame as PNG/JPEG bytes (base64) for export of stills / thumbnails |
 | `thumbnails` | `path`, `count` or `interval`, `width` | job; `thumbnail` events (time + image) |
 | `waveform` | `path`, `audioTrack`, `peaksPerSecond` | job; peaks as base64 bytes, one byte per window, -90..0 dB → 0..255 |
@@ -52,7 +65,9 @@ Built: `hello`, `ping`, `shutdown`, `probe`, `project.set`, `preview.*`, `play`,
 in the table is recognised and answers `unsupported`.
 
 `project.set` in the MVP plays one source: the first clip with a `source`, whole (its `in`,
-`duration`, `speed` and effects are ignored). `seek`, `step`, `play` before it answer `bad_request`.
+`duration`, `speed` and effects are ignored). It replies `{time, duration}` (the first frame on
+screen and the source's length, µs) once that frame is shown. `seek`, `step`, `play` before it
+answer `bad_request`.
 
 ## Project model
 

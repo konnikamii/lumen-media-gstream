@@ -113,12 +113,23 @@ impl Out {
         Self(lines)
     }
 
+    /// Sends a reply; failed requests are logged too.
     pub fn reply(&self, id: u64, result: Reply) {
-        let _ = self.0.send(reply(id, result));
+        let failed = result.is_err();
+        let line = reply(id, result);
+        if failed {
+            warn!("{line}");
+        }
+        let _ = self.0.send(line);
     }
 
+    /// Sends an event; `error` events are logged too.
     pub fn event(&self, name: &str, data: Value) {
-        let _ = self.0.send(event(name, data));
+        let line = event(name, data);
+        if name == "error" {
+            warn!("{line}");
+        }
+        let _ = self.0.send(line);
     }
 
     /// Ends the writer once every line sent before this one is out.

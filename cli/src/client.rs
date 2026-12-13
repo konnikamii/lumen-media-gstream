@@ -38,6 +38,9 @@ impl Client {
     ) -> Result<Self, String> {
         let started = Instant::now();
         let mut child = Command::new(engine)
+            // As the app does: the engine exits if we go away without closing its stdin.
+            .arg("--parent-pid")
+            .arg(std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
