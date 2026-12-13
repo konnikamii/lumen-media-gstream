@@ -1,0 +1,9 @@
+[package]
+name = "lumen-media-cli"
+description = "Test client for lumen-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
