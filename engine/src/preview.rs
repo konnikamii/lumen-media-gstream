@@ -136,10 +136,15 @@ impl Preview {
     }
 
     fn place(&self, rect: Rect, frame_changed: bool) -> Result<(), Error> {
-        let mut flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW;
-        if frame_changed {
-            flags |= SWP_FRAMECHANGED;
-        }
+        // On attach, go above the parent's other children (an app's webview is one, covering its
+        // client area); later moves keep the z-order.
+        let flags = SWP_NOACTIVATE
+            | SWP_SHOWWINDOW
+            | if frame_changed {
+                SWP_FRAMECHANGED
+            } else {
+                SWP_NOZORDER
+            };
         unsafe {
             SetWindowPos(
                 hwnd(self.hwnd),
