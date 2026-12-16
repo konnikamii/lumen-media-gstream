@@ -243,6 +243,22 @@ fn play(app: &Arc<App>, file: &str, seconds: u32) -> Result<(), String> {
             ms("displayLatency")
         );
     }
+    // The shared output's own numbers (since it was attached), when the preview is drawn there.
+    let shared = &stats["shared"];
+    if let Some(written) = shared["written"].as_u64() {
+        let ms = |key: &str, q: &str| shared[key][q].as_f64().unwrap_or(0.0);
+        println!(
+            "shared preview {}x{}: {written} frames written, {} skipped; copy back {:.2} ms (p95 {:.2}), \
+             write {:.2} ms (p95 {:.2})",
+            shared["width"],
+            shared["height"],
+            shared["skippedWrites"],
+            ms("copyMs", "p50"),
+            ms("copyMs", "p95"),
+            ms("writeMs", "p50"),
+            ms("writeMs", "p95")
+        );
+    }
     println!(
         "while playing: CPU {:.1}% of one core ({:.1}% of all {cores} cores), memory {} MB",
         cpu_played.as_secs_f64() / played.as_secs_f64() * 100.0,

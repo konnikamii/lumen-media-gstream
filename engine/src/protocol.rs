@@ -19,6 +19,8 @@ pub const COMMANDS: &[&str] = &[
     "preview.attach",
     "preview.rect",
     "preview.detach",
+    "preview.attachShared",
+    "preview.size",
     "play",
     "pause",
     "seek",

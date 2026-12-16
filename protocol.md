@@ -28,9 +28,10 @@ One JSON object per line, UTF-8, `\n`-terminated, both directions.
 
 ### Handshake
 First line from the engine after start:
-`{ "event": "hello", "data": { "engine": "1.2.0", "protocol": 1, "backend": "gstreamer" | "ffmpeg", "backendVersion": "…", "encoders": [...], "decoders": [...], "logFile": "C:\\…\\lumen-media.log" | null } }`
+`{ "event": "hello", "data": { "engine": "1.2.0", "protocol": 1, "backend": "gstreamer" | "ffmpeg", "backendVersion": "…", "encoders": [...], "decoders": [...], "logFile": "C:\\…\\lumen-media.log" | null, "features": ["preview.shared"] } }`
 The app refuses a `protocol` it doesn't know. Bump `protocol` only for breaking changes; add fields
-freely (readers ignore unknown fields).
+freely (readers ignore unknown fields). `features` lists optional abilities beyond the table below
+(missing = none); today only `preview.shared` (see "Preview drawn into the page").
 
 ### Commands (first version)
 | Command | Args | Result / notes |
@@ -38,7 +39,8 @@ freely (readers ignore unknown fields).
 | `ping` | | `{}`; for checking the engine still answers |
 | `probe` | `path` | `duration`, `container` (`mp4`, `mov`, `matroska`, `webm`, …), `streams`: [{`index`, `kind` (video/audio/subtitle), `codec` (FFmpeg's short name: `h264`, `hevc`, `aac`, `pcm`, …), `language`, `title`; video: `width`, `height`, `fps` {num, den}, `rotation` (counter-clockwise degrees); audio: `sampleRate`, `channels`}]. Later: keyframe interval estimate |
 | `project.set` | project JSON | applies the diff; reply when the timeline is ready to play (its first frame is on screen) |
-| `preview.attach` / `preview.rect` / `preview.detach` | `parentHwnd`, `rect` {x, y, width, height}, `scale` (physical pixels; PLAN.md §4) | |
+| `preview.attach` / `preview.rect` / `preview.detach` | `parentHwnd`, `rect` {x, y, width, height}, `scale` (physical pixels; PLAN.md §4) | `preview.detach` stops either kind of preview |
+| `preview.attachShared` / `preview.size` | see "Preview drawn into the page" | only with the `preview.shared` feature, else `unsupported` |
 | `play` / `pause` | | `state` events |
 | `seek` | `time`, `mode`: `exact` (default) \| `keyframe` | reply `{time}` (the start of the frame on screen) after it is on screen. One seek runs at a time and only the newest waiting one is kept: a replaced one is answered `{superseded: true}` (PLAN.md §6) |
 | `step` | `frames` (±n) | an exact seek n frames from the frame on screen; waiting steps add up. Reply like `seek` |
@@ -61,13 +63,80 @@ playing, and after each seek), `progress` (job, percent, stage, speed), `done` (
 ### In the MVP
 
 Built: `hello`, `ping`, `shutdown`, `probe`, `project.set`, `preview.*`, `play`, `pause`, `seek`,
-`step`, `rate`, `volume`, `stats` and the `state` / `position` / `error` events. Every other command
-in the table is recognised and answers `unsupported`.
+`step`, `rate`, `volume`, `stats` and the `state` / `position` / `error` events (FFmpeg also
+`preview.attachShared` and `preview.size`). Every other command in the table is recognised and
+answers `unsupported`.
 
 `project.set` in the MVP plays one source: the first clip with a `source`, whole (its `in`,
 `duration`, `speed` and effects are ignored). It replies `{time, duration}` (the first frame on
 screen and the source's length, µs) once that frame is shown. `seek`, `step`, `play` before it
 answer `bad_request`.
+
+## Preview drawn into the page
+
+Instead of a child window on top of the app (which HTML can't draw over), the engine can write
+finished frames into memory the app shares with its page, and the page draws them in a `<canvas>`.
+Engines that can do this list `"preview.shared"` in hello's `features`.
+
+### `preview.attachShared`
+
+The app creates the memory (WebView2 `CreateSharedBuffer`), writes the header below, and duplicates
+the file-mapping handle into the engine process. Args:
+`{mapping, bytes, version, headerBytes, slots, slotBytes, maxWidth, maxHeight, lead?}`.
+
+- `mapping`: the handle value, valid in the engine. **The engine owns it from then on, including
+  when it refuses** (it closes it), so the app never closes its duplicate.
+- `version` must be `1`, else `unsupported`. Sizes that don't add up (fewer than 2 slots, a slot
+  smaller than `maxWidth × maxHeight × 4`, `bytes` too small, a header that doesn't match the args)
+  give `bad_request`; a handle that can't be mapped gives `io`.
+- `lead` (optional, µs, 0–500000): how long the page takes from a new frame in memory to it being
+  on screen. Default: two display refreshes.
+- It replaces whatever preview was attached (a child window is hidden), and the frame on screen is
+  written at once, even while paused.
+
+### `preview.size`
+
+`{width, height}`: the box the page draws into, in physical pixels (1–16384). The engine writes the
+picture fitted inside it keeping its display aspect, with **no bars**, so the page centres it. Small
+sources are scaled up; nothing is written larger than `maxWidth × maxHeight`. Before the first
+`preview.size` the picture is written at its display size (capped to max). The current frame is
+rewritten at the new size.
+
+`preview.detach` stops writing and releases the memory. `seek`, `step` and `project.set` reply after
+their frame has been published.
+
+### Memory layout (version 1)
+
+Little-endian u32 words. The app writes the header; the engine writes the rest.
+
+| Offset | Field |
+|---|---|
+| 0 | magic `0x464D534C` ("LSMF") |
+| 4 | version (1) |
+| 8 | slots (3) |
+| 12 | slotBytes |
+| 16 | headerBytes (256) |
+| 20 / 24 | maxWidth / maxHeight |
+| 32 | newest serial (0 = nothing yet; written last) |
+| 36 | newest slot |
+| 64 + 32·s | slot s: serial, width, height, stride (bytes), format (1 = BGRA8), reserved, pts low, pts high (i64 µs) |
+| headerBytes + s·slotBytes | slot s pixels, top row first |
+
+Publishing a frame: take slot `(newest slot + 1) % slots` and serial `newest + 1` (skipping 0);
+write the pixels, then the slot's meta with its serial last; release fence; store the newest slot,
+then the newest serial (release). The page draws when the newest serial changes; with 3 slots the
+engine would have to publish two more frames while the page copies one before it overwrites it.
+
+### Stats and sync
+
+While attached, `stats` gives `shared` {`written` (frames published), `skippedWrites` (frames not
+published because the reader still held a slot; always 0 today, the readback is synchronous),
+`copyMs` and `writeMs` {`p50`, `p95`} (GPU readback and the copy into memory), `width`, `height`};
+otherwise `shared` is null.
+
+There is no report of when the page actually shows a frame, so `avSync` in this mode is an estimate:
+each frame is published `lead` + the measured publish time ahead of the audio, and its "seen" time is
+taken as publish time + `lead`.
 
 ## Project model
 
@@ -88,7 +157,7 @@ JSON, versioned (`"schema": 1`). Times are **microseconds** (integers) everywher
           "in": 2000000,         // where it starts in the source
           "duration": 8000000,   // length on the timeline
           "speed": 1.0,
-          "audioTrack": 0,       // which audio stream of the source, null = none
+          "audioTrack": 0,       // index among the source's audio streams (0 = first audio stream, not the stream index), null = none
           "volume": 1.0, "mute": false,
           "effects": [
             { "id": "e1", "type": "color", "params": { "brightness": 0.1, "contrast": 1.0, "saturation": 1.1 } },
@@ -104,6 +173,9 @@ JSON, versioned (`"schema": 1`). Times are **microseconds** (integers) everywher
 }
 ```
 
+- `canvas` width/height are the **display** size: after rotation and sample aspect ratio (a portrait
+  phone video is 1080×1920). The MVP engines ignore `canvas` and `audioTrack` (they play the
+  source's first audio stream); this is what they will mean.
 - The app always sends the **whole** project on `project.set`; the engine diffs it against its current
   timeline and applies only the changes (so dragging a clip edge doesn't rebuild everything). Keep
   ids stable; an unknown id is a new item, a missing id is removed.

@@ -7,6 +7,10 @@
 //! lumen-media-cli [--engine <exe>] bench play <file> [seconds]       dropped frames, CPU, memory
 //! ```
 //!
+//! `--shared` draws the preview through shared memory, as Lumen's page does (protocol.md, "Preview
+//! drawn into the page"), at the window's size; `--shared-size WxH` fixes the size (benchmarks).
+//! Engines without the `preview.shared` feature fall back to their window.
+//!
 //! Interactive commands: `open <file>` (probe, window, project.set), `window`, `bench seek|play …`,
 //! `quit`, or any protocol command with optional JSON arguments: `probe {"path": "D:\\a.mp4"}`.
 //! Keys in the window: Space play/pause, ←/→ one frame, Shift+←/→ 1 s exact, J/L 5 s keyframe
@@ -14,6 +18,7 @@
 
 mod bench;
 mod client;
+mod shared;
 mod window;
 
 use std::io::BufRead;
@@ -44,20 +49,41 @@ pub struct App {
     pub playback: Arc<Playback>,
     pub window: OnceLock<Window>,
     window_closed: AtomicBool,
+    /// `--shared`: the memory the preview is drawn into, and a fixed size (`--shared-size`).
+    shared: Option<Arc<shared::SharedView>>,
+    shared_size: Option<(u32, u32)>,
+    shared_active: AtomicBool,
+}
+
+/// Takes `--name value` out of `args`.
+fn take_option(args: &mut Vec<String>, name: &str) -> Option<String> {
+    let i = args.iter().position(|a| a == name)?;
+    if i + 1 >= args.len() {
+        return None;
+    }
+    let value = args.remove(i + 1);
+    args.remove(i);
+    Some(value)
 }
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let engine = match args.iter().position(|a| a == "--engine") {
-        Some(i) if i + 1 < args.len() => {
-            let path = PathBuf::from(args.remove(i + 1));
-            args.remove(i);
-            path
-        }
-        _ => std::env::current_exe()
+    let engine = match take_option(&mut args, "--engine") {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()
             .map(|exe| exe.with_file_name("lumen-media.exe"))
             .unwrap_or_else(|_| PathBuf::from("lumen-media.exe")),
     };
+    let shared_size = take_option(&mut args, "--shared-size").map(|size| {
+        size.split_once('x')
+            .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+            .unwrap_or_else(|| {
+                eprintln!("--shared-size takes WxH, e.g. 1920x1080.");
+                std::process::exit(2);
+            })
+    });
+    let want_shared = shared_size.is_some() || args.iter().any(|a| a == "--shared");
+    args.retain(|a| a != "--shared");
 
     let playback = Arc::new(Playback {
         volume: Mutex::new((1.0, false)),
@@ -71,11 +97,26 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let shared = if want_shared {
+        let (w, h): (u32, u32) = shared_size.unwrap_or((3840, 2160));
+        match shared::SharedView::create((w.max(3840), h.max(2160))) {
+            Ok(view) => Some(Arc::new(view)),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
     let app = Arc::new(App {
         client,
         playback,
         window: OnceLock::new(),
         window_closed: AtomicBool::new(false),
+        shared,
+        shared_size,
+        shared_active: AtomicBool::new(false),
     });
 
     if args.first().map(String::as_str) == Some("bench") {
@@ -178,11 +219,7 @@ pub fn ensure_window(app: &Arc<App>) -> Result<Window, String> {
         events,
     )?;
     let _ = app.window.set(window);
-    let (width, height) = window.client_size();
-    app.client.call(
-        "preview.attach",
-        json!({ "parentHwnd": window.hwnd(), "rect": { "x": 0, "y": 0, "width": width, "height": height }, "scale": 1.0 }),
-    )?;
+    attach_preview(app, &window)?;
     let ui_app = app.clone();
     std::thread::spawn(move || {
         for event in ui {
@@ -212,6 +249,38 @@ pub fn ensure_window(app: &Arc<App>) -> Result<Window, String> {
     Ok(window)
 }
 
+/// Attaches the engine's preview to `window`: through shared memory with `--shared` (if the engine
+/// offers it), else as a child window.
+fn attach_preview(app: &App, window: &Window) -> Result<(), String> {
+    let (width, height) = window.client_size();
+    if let Some(memory) = &app.shared {
+        let offered = app.client.hello["features"]
+            .as_array()
+            .is_some_and(|features| features.iter().any(|f| f == "preview.shared"));
+        if offered {
+            let process = app.client.process_handle().ok_or("no process handle")?;
+            let args = memory.attach_args(windows::Win32::Foundation::HANDLE(process))?;
+            app.client.call("preview.attachShared", args)?;
+            let (w, h) = app
+                .shared_size
+                .unwrap_or((width.max(1) as u32, height.max(1) as u32));
+            app.client
+                .call("preview.size", json!({ "width": w, "height": h }))?;
+            app.shared_active.store(true, Ordering::Relaxed);
+            shared::paint(memory.clone(), window.hwnd());
+            return Ok(());
+        }
+        eprintln!(
+            "This engine can't draw into shared memory (no `preview.shared`): using its window."
+        );
+    }
+    app.client.call(
+        "preview.attach",
+        json!({ "parentHwnd": window.hwnd(), "rect": { "x": 0, "y": 0, "width": width, "height": height }, "scale": 1.0 }),
+    )?;
+    Ok(())
+}
+
 pub fn clock(us: i64) -> String {
     let ms = us.max(0) / 1000;
     format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
@@ -228,10 +297,16 @@ fn handle_ui(app: &App, event: UiEvent) {
         client.send_quiet("seek", json!({ "time": time, "mode": mode }));
     };
     match event {
-        UiEvent::Resized { width, height } => client.send_quiet(
-            "preview.rect",
-            json!({ "rect": { "x": 0, "y": 0, "width": width, "height": height } }),
-        ),
+        UiEvent::Resized { width, height } => {
+            if !app.shared_active.load(Ordering::Relaxed) {
+                client.send_quiet(
+                    "preview.rect",
+                    json!({ "rect": { "x": 0, "y": 0, "width": width, "height": height } }),
+                );
+            } else if app.shared_size.is_none() && width > 0 && height > 0 {
+                client.send_quiet("preview.size", json!({ "width": width, "height": height }));
+            }
+        }
         UiEvent::Closed => {
             app.window_closed.store(true, Ordering::Relaxed);
             client.send_quiet("preview.detach", Value::Null);
