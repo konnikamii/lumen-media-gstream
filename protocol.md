@@ -44,7 +44,7 @@ freely (readers ignore unknown fields). `features` lists optional abilities beyo
 | `play` / `pause` | | `state` events |
 | `seek` | `time`, `mode`: `exact` (default) \| `keyframe` | reply `{time}` (the start of the frame on screen) after it is on screen. One seek runs at a time and only the newest waiting one is kept: a replaced one is answered `{superseded: true}` (PLAN.md §6) |
 | `step` | `frames` (±n) | an exact seek n frames from the frame on screen; waiting steps add up. Reply like `seek` |
-| `rate` | `rate` | playback speed (0.25–4) |
+| `rate` | `rate` | playback speed (0.25–4), with sound at every rate, pitch kept (time-stretched), and the audio still the clock. It applies while playing with no gap (FFmpeg: within 20 ms). When decoding can't keep up (4K60 at 3–4×, say), the picture skips frames and the sound keeps going. Reply `{time}` (the frame on screen) |
 | `volume` | `volume` (0–1), `mute` | preview only |
 | `stats` | | `{rendered, dropped}` frames since start (for benchmarks). FFmpeg also gives `avSync` {`samples`, `mean`, `min`, `max`, `beyondFrame`, `displayLatency`} since the last `play`: for each frame whose display time the GPU reported, the audio clock at that moment minus the frame's time (µs; positive = the picture is late; `beyondFrame` counts frames more than one frame duration off). `displayLatency` is the measured time from presenting a frame to seeing it; frames are presented that much early. FFmpeg also gives `audio` {`queued` (µs), `clock` (the time being heard now, or null when no sound is playing)} |
 | `frame` | `time`, `width` | one frame as PNG/JPEG bytes (base64) for export of stills / thumbnails |
