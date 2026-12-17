@@ -67,14 +67,21 @@ Built: `hello`, `ping`, `shutdown`, `probe`, `project.set`, `preview.*`, `play`,
 `preview.attachShared` and `preview.size`). Every other command in the table is recognised and
 answers `unsupported`.
 
-`project.set` plays one clip: the first with a `source` (video tracks first). GStreamer plays its
-source whole. FFmpeg honours the clip's `start`, `in`, `duration` (missing = to the source's end),
-`audioTrack`, `volume` and `mute`: times on the wire are timeline times, seeks and steps stay inside
-the clip, and playback ends at its end; `speed`, other clips and effects are not played yet. A
+`project.set`, GStreamer: plays one clip, the first with a `source`, its source whole.
+
+`project.set`, FFmpeg: plays the timeline. What shows at each time is the clip on the topmost video
+track there (each clip honouring its `start`, `in`, `duration` (missing = to the source's end),
+`audioTrack`, `volume` and `mute`), with its sound; where no video track has a clip, black and
+silence. A project with clips only on audio tracks plays those the same way. Cuts are gap-free (the
+next clip is opened and decoded ahead). Times on the wire are timeline times, seeks and steps stay
+inside the timeline (a step moves by the duration of the frame on screen), and playback ends at the
+end of the last clip. Not yet: audio-track clips under the video (mixing), clip `speed`, effects,
+transitions and titles; and every `project.set` starts over, paused at 0 (no diffing yet). A
 project that doesn't add up (overlapping clips on a track, negative times, `speed` outside
 0.25–4, a missing file) is refused with `bad_request` / `not_found`, a missing `audioTrack` with
-`not_found`. It replies `{time, duration}` (the first frame on screen, and where the clip ends on
-the timeline, µs) once that frame is shown. `seek`, `step`, `play` before it answer
+`not_found`; a clip whose file can't be opened plays as a gap, with an `error` event. It replies
+`{time, duration}` (the first frame on screen, and the timeline's length, µs) once that frame is
+shown. `seek`, `step`, `play` before it answer
 `bad_request`.
 
 ## Preview drawn into the page
