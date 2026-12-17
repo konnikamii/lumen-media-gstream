@@ -67,10 +67,15 @@ Built: `hello`, `ping`, `shutdown`, `probe`, `project.set`, `preview.*`, `play`,
 `preview.attachShared` and `preview.size`). Every other command in the table is recognised and
 answers `unsupported`.
 
-`project.set` in the MVP plays one source: the first clip with a `source`, whole (its `in`,
-`duration`, `speed` and effects are ignored). It replies `{time, duration}` (the first frame on
-screen and the source's length, µs) once that frame is shown. `seek`, `step`, `play` before it
-answer `bad_request`.
+`project.set` plays one clip: the first with a `source` (video tracks first). GStreamer plays its
+source whole. FFmpeg honours the clip's `start`, `in`, `duration` (missing = to the source's end),
+`audioTrack`, `volume` and `mute`: times on the wire are timeline times, seeks and steps stay inside
+the clip, and playback ends at its end; `speed`, other clips and effects are not played yet. A
+project that doesn't add up (overlapping clips on a track, negative times, `speed` outside
+0.25–4, a missing file) is refused with `bad_request` / `not_found`, a missing `audioTrack` with
+`not_found`. It replies `{time, duration}` (the first frame on screen, and where the clip ends on
+the timeline, µs) once that frame is shown. `seek`, `step`, `play` before it answer
+`bad_request`.
 
 ## Preview drawn into the page
 
@@ -176,6 +181,7 @@ JSON, versioned (`"schema": 1`). Times are **microseconds** (integers) everywher
 - `canvas` width/height are the **display** size: after rotation and sample aspect ratio (a portrait
   phone video is 1080×1920). The MVP engines ignore `canvas` and `audioTrack` (they play the
   source's first audio stream); this is what they will mean.
+- Video tracks are layers: a later video track covers the ones before it.
 - The app always sends the **whole** project on `project.set`; the engine diffs it against its current
   timeline and applies only the changes (so dragging a clip edge doesn't rebuild everything). Keep
   ids stable; an unknown id is a new item, a missing id is removed.

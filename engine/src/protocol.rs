@@ -218,6 +218,7 @@ pub fn arg_rect(args: &Value) -> Result<Rect, Error> {
 }
 
 /// The source of the one clip the MVP plays: the first clip with a `source` in the project.
+#[allow(dead_code)] // the GStreamer engine plays this; FFmpeg reads the whole project
 pub fn first_source(project: &Value) -> Result<PathBuf, Error> {
     let source = project["tracks"]
         .as_array()
