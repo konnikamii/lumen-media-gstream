@@ -87,7 +87,8 @@ same time in the new timeline. A project with none of the same sources is a new 
 over, paused at 0. A
 project that doesn't add up (overlapping clips on a track, negative times, `speed` outside
 0.25–4, a missing file) is refused with `bad_request` / `not_found`, a missing `audioTrack` with
-`not_found`; a clip whose file can't be opened plays as a gap, with an `error` event. It replies
+`not_found`; a clip whose file can't be opened, or whose `in` is past the file's end, plays as
+a gap, with an `error` event. It replies
 `{time, duration}` (the first frame on screen, and the timeline's length, µs) once that frame is
 shown. `seek`, `step`, `play` before it answer
 `bad_request`.
