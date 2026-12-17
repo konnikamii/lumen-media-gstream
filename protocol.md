@@ -70,13 +70,21 @@ answers `unsupported`.
 `project.set`, GStreamer: plays one clip, the first with a `source`, its source whole.
 
 `project.set`, FFmpeg: plays the timeline. What shows at each time is the clip on the topmost video
-track there (each clip honouring its `start`, `in`, `duration` (missing = to the source's end),
-`audioTrack`, `volume` and `mute`), with its sound; where no video track has a clip, black and
-silence. A project with clips only on audio tracks plays those the same way. Cuts are gap-free (the
-next clip is opened and decoded ahead). Times on the wire are timeline times, seeks and steps stay
-inside the timeline (a step moves by the duration of the frame on screen), and playback ends at the
-end of the last clip. Not yet: audio-track clips under the video (mixing), clip `speed`, effects,
-transitions and titles; and every `project.set` starts over, paused at 0 (no diffing yet). A
+track there, with its sound; where no video track has a clip, black and silence. Every audio track
+is mixed under that (a clip without sound lets them through). A project with no clip on a video
+track plays its first audio track in the video tracks' place. Each clip honours its `start`, `in`,
+`duration` (missing = to the source's end), `speed` (0.25–4: the picture retimed, the sound
+time-stretched with its pitch kept), `audioTrack`, `volume` and `mute`. Cuts are gap-free (the next
+clip is opened and decoded ahead). Times on the wire are timeline times; seeks and steps stay
+inside the timeline (a step forward moves by the frame on screen, a step back to the frame before
+it), and playback ends at the end of the last clip. Not yet: effects, transitions and titles.
+
+Sending `project.set` again with a project that shares a source file with the one playing is an
+edit: playback carries on where it is, playing or paused, at the same `rate`. If the segment on
+screen is unchanged (the same clip, unchanged, over the same stretch of timeline) and the audio
+tracks are unchanged, nothing stops and the reply comes at once; otherwise the engine seeks to the
+same time in the new timeline. A project with none of the same sources is a new one: it starts
+over, paused at 0. A
 project that doesn't add up (overlapping clips on a track, negative times, `speed` outside
 0.25–4, a missing file) is refused with `bad_request` / `not_found`, a missing `audioTrack` with
 `not_found`; a clip whose file can't be opened plays as a gap, with an `error` event. It replies
