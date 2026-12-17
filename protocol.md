@@ -31,7 +31,8 @@ First line from the engine after start:
 `{ "event": "hello", "data": { "engine": "1.2.0", "protocol": 1, "backend": "gstreamer" | "ffmpeg", "backendVersion": "…", "encoders": [...], "decoders": [...], "logFile": "C:\\…\\lumen-media.log" | null, "features": ["preview.shared"] } }`
 The app refuses a `protocol` it doesn't know. Bump `protocol` only for breaking changes; add fields
 freely (readers ignore unknown fields). `features` lists optional abilities beyond the table below
-(missing = none); today only `preview.shared` (see "Preview drawn into the page").
+(missing = none): `preview.shared` (see "Preview drawn into the page"), and `frame`,
+`thumbnails`, `waveform`, `proxy` for the media jobs built (see "Media jobs").
 
 ### Commands (first version)
 | Command | Args | Result / notes |
@@ -47,12 +48,12 @@ freely (readers ignore unknown fields). `features` lists optional abilities beyo
 | `rate` | `rate` | playback speed (0.25–4), with sound at every rate, pitch kept (time-stretched), and the audio still the clock. It applies while playing with no gap (FFmpeg: within 20 ms). When decoding can't keep up (4K60 at 3–4×, say), the picture skips frames and the sound keeps going. Reply `{time}` (the frame on screen) |
 | `volume` | `volume` (0–1), `mute` | preview only |
 | `stats` | | `{rendered, dropped}` frames since start (for benchmarks). FFmpeg also gives `avSync` {`samples`, `mean`, `min`, `max`, `beyondFrame`, `displayLatency`} since the last `play`: for each frame whose display time the GPU reported, the audio clock at that moment minus the frame's time (µs; positive = the picture is late; `beyondFrame` counts frames more than one frame duration off). `displayLatency` is the measured time from presenting a frame to seeing it; frames are presented that much early. FFmpeg also gives `audio` {`queued` (µs), `clock` (the time being heard now, or null when no sound is playing)} and `cache` {`frames`, `megabytes`, `hits`, `from`, `to`}: the frame cache (below) |
-| `frame` | `time`, `width` | one frame as PNG/JPEG bytes (base64) for export of stills / thumbnails |
-| `thumbnails` | `path`, `count` or `interval`, `width` | job; `thumbnail` events (time + image) |
+| `frame` | `time`, `width`, `format`, `path`? | one frame as a JPEG/PNG (base64), of the timeline or a file (see "Media jobs") |
+| `thumbnails` | `path`, `count` or `interval`, `width`, `format`, `exact` | job; `thumbnail` events (time + image) |
 | `waveform` | `path`, `audioTrack`, `peaksPerSecond` | job; peaks as base64 bytes, one byte per window, -90..0 dB → 0..255 |
-| `proxy` | `path`, `height`, `out` | job; all-intra proxy (e.g. MJPEG/ProRes-proxy-like in MKV); clips then use it for preview, the original for export |
+| `proxy` | `path`, `height`, `out` | job; all-intra proxy (MJPEG in MKV or MOV); clips then use it for preview (`proxy` on the clip), the original for export |
 | `export` | `out`, `container`, `video` {codec, bitrate/quality, hw}, `audio` {codec, bitrate}, `range` | job; `progress` events; `done` with size and time |
-| `cancel` | `job` | |
+| `cancel` | `job` | `{}`; the job ends with `done {job, cancelled: true}`. `not_found` if it isn't running |
 | `shutdown` | | exits cleanly |
 
 ### Events
@@ -64,7 +65,8 @@ playing, and after each seek), `progress` (job, percent, stage, speed), `done` (
 
 Built: `hello`, `ping`, `shutdown`, `probe`, `project.set`, `preview.*`, `play`, `pause`, `seek`,
 `step`, `rate`, `volume`, `stats` and the `state` / `position` / `error` events (FFmpeg also
-`preview.attachShared` and `preview.size`). Every other command in the table is recognised and
+`preview.attachShared`, `preview.size`, `frame`, `thumbnails`, `waveform`, `proxy`, `cancel` and
+the `progress` / `done` / `thumbnail` events). Every other command in the table is recognised and
 answers `unsupported`.
 
 Frame cache, FFmpeg: the engine keeps recent pictures on the GPU (192 MB of them: about 64 frames
@@ -99,6 +101,49 @@ a gap, with an `error` event. It replies
 `{time, duration}` (the first frame on screen, and the timeline's length, µs) once that frame is
 shown. `seek`, `step`, `play` before it answer
 `bad_request`.
+
+## Media jobs
+
+FFmpeg engine only (hello's `features` lists the ones built). Times are file times for a `path`
+(µs from the file's start, as a clip's `in`), timeline times otherwise.
+
+`thumbnails`, `waveform` and `proxy` are **jobs**: the reply comes at once, `{job}` (a number), and
+the work runs on a thread of its own below playback's priority (playback doesn't drop frames while
+they run). Two run at once; more wait (with `progress {stage: "waiting"}`). While running a job sends
+`progress {job, percent, stage, speed}` (at most 4 a second; `speed` is media seconds per second,
+or null), then ends with exactly one of `done {job, result}`, `done {job, cancelled: true}` (after
+`cancel`), or `error {job, kind, message}` (a file that can't be read: `io`; no such stream:
+`not_found`). Arguments that don't add up are refused in the reply (`bad_request`, `not_found`).
+
+- **`thumbnails`** `{path, count | interval, width = 160, format = "jpeg" | "png", exact = false}`:
+  pictures for a filmstrip. `count` (1–10000) spreads them evenly, each at the start of its share
+  (`i × duration / count`); `interval` (µs, 40000 or more) puts one every `interval` from 0. Each comes
+  as an event `thumbnail {job, index, time, frameTime, width, height, image}` (base64), in any order.
+  By default each is the keyframe at or before its time (`frameTime` says which; quick: a filmstrip
+  of a 1 h 1080p video takes well under a second); `exact` decodes the exact frame (slow on long
+  GOPs). Pictures keep the display aspect and are turned upright (`width` is the picture's).
+  Result: `{count}`.
+- **`waveform`** `{path, audioTrack = 0, peaksPerSecond = 50}` (0.1–1000): the track's loudness,
+  Lumen's format: one byte per window of `1 / peaksPerSecond` s, the window's loudest sample of
+  any channel, -90..0 dB mapped to 0..255 (0 is -90 dB or quieter). Only that track is read (1 h of
+  AAC in about 3 s). Result: `{peaksPerSecond, duration (µs), audioTrack, count, levels (base64)}`.
+- **`proxy`** `{path, out, height = 540}` (16–4320, no larger than the source): a copy for the
+  preview: MJPEG (every frame a keyframe, so a seek decodes one small frame), BT.601 full range as
+  JPEG has it, the source's timestamps and rotation, and **every audio stream copied unchanged**
+  (so `audioTrack` means the same). `out` must be absolute, local, `.mkv` or `.mov`, in a folder
+  that exists; it is written as `<name>.part.<ext>` and renamed when finished (a cancelled or failed
+  proxy leaves nothing). About 14× real time for 1080p, 2× for 4K HEVC. Result:
+  `{out, width, height, frames, bytes, audioTracks}`.
+
+A clip in `project.set` may name its proxy: `"proxy": "C:\…\a.proxy.mkv"`. The preview plays the
+proxy instead of `source` when it exists and opens (else `source`, so a project can name a proxy
+still being made); `frame` and export use `source`. Changing `proxy` is an edit like any other.
+
+**`frame`** `{time, width = 1280, format = "jpeg" | "png", path?}` is a request, not a job (it is
+answered from a thread of its own): the exact frame at `time` of the file `path`, or without `path`
+of the timeline (the clip on screen there, from its `source`; black, at the canvas's aspect, where
+nothing is). Reply `{time, frameTime, width, height, format, image}` (base64); `frameTime` is the
+frame's start (a timeline time without `path`).
 
 ## Preview drawn into the page
 
