@@ -46,7 +46,7 @@ freely (readers ignore unknown fields). `features` lists optional abilities beyo
 | `step` | `frames` (±n) | an exact seek n frames from the frame on screen; waiting steps add up. Reply like `seek` |
 | `rate` | `rate` | playback speed (0.25–4), with sound at every rate, pitch kept (time-stretched), and the audio still the clock. It applies while playing with no gap (FFmpeg: within 20 ms). When decoding can't keep up (4K60 at 3–4×, say), the picture skips frames and the sound keeps going. Reply `{time}` (the frame on screen) |
 | `volume` | `volume` (0–1), `mute` | preview only |
-| `stats` | | `{rendered, dropped}` frames since start (for benchmarks). FFmpeg also gives `avSync` {`samples`, `mean`, `min`, `max`, `beyondFrame`, `displayLatency`} since the last `play`: for each frame whose display time the GPU reported, the audio clock at that moment minus the frame's time (µs; positive = the picture is late; `beyondFrame` counts frames more than one frame duration off). `displayLatency` is the measured time from presenting a frame to seeing it; frames are presented that much early. FFmpeg also gives `audio` {`queued` (µs), `clock` (the time being heard now, or null when no sound is playing)} |
+| `stats` | | `{rendered, dropped}` frames since start (for benchmarks). FFmpeg also gives `avSync` {`samples`, `mean`, `min`, `max`, `beyondFrame`, `displayLatency`} since the last `play`: for each frame whose display time the GPU reported, the audio clock at that moment minus the frame's time (µs; positive = the picture is late; `beyondFrame` counts frames more than one frame duration off). `displayLatency` is the measured time from presenting a frame to seeing it; frames are presented that much early. FFmpeg also gives `audio` {`queued` (µs), `clock` (the time being heard now, or null when no sound is playing)} and `cache` {`frames`, `megabytes`, `hits`, `from`, `to`}: the frame cache (below) |
 | `frame` | `time`, `width` | one frame as PNG/JPEG bytes (base64) for export of stills / thumbnails |
 | `thumbnails` | `path`, `count` or `interval`, `width` | job; `thumbnail` events (time + image) |
 | `waveform` | `path`, `audioTrack`, `peaksPerSecond` | job; peaks as base64 bytes, one byte per window, -90..0 dB → 0..255 |
@@ -66,6 +66,13 @@ Built: `hello`, `ping`, `shutdown`, `probe`, `project.set`, `preview.*`, `play`,
 `step`, `rate`, `volume`, `stats` and the `state` / `position` / `error` events (FFmpeg also
 `preview.attachShared` and `preview.size`). Every other command in the table is recognised and
 answers `unsupported`.
+
+Frame cache, FFmpeg: the engine keeps recent pictures on the GPU (192 MB of them: about 64 frames
+of 1080p, 7 of 10-bit 4K), those nearest the playhead first: each frame shown, and the frames an
+exact seek decodes on its way to its target. A `seek` or `step` while paused to a frame it has is
+answered at once (about 1 ms), without decoding, so stepping back after playing or after a seek is
+as quick as stepping forward; the decoder follows in the background, so `play` starts from there.
+`project.set` empties it.
 
 `project.set`, GStreamer: plays one clip, the first with a `source`, its source whole.
 
